@@ -1,0 +1,17 @@
+# ─────────────────────────────────────────────────────────────
+#  Två hjälpare som brandskyddet behöver
+#
+#  Enklast: skapa dem i gränssnittet
+#    Inställningar → Enheter & tjänster → Hjälpare → Skapa hjälpare → Växel
+#      1. Namn: Brandskydd väntar på kvittens   Ikon: mdi:timer-alert
+#      2. Namn: Brandskydd ström bruten         Ikon: mdi:fire-alert
+#
+#  Eller lägg in detta i configuration.yaml och starta om:
+# ─────────────────────────────────────────────────────────────
+input_boolean:
+  brandskydd_vantar_pa_kvittens:
+    name: Brandskydd väntar på kvittens
+    icon: mdi:timer-alert
+  brandskydd_strom_bruten:
+    name: Brandskydd ström bruten
+    icon: mdi:fire-alert

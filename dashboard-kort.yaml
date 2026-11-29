@@ -1,0 +1,43 @@
+# ─────────────────────────────────────────────────────────────
+#  Dashboardkort för brandskyddet – bara inbyggda kort
+#  Raderna syns bara när något händer:
+#    • under nedräkningen  → tryck för att kvittera falsklarm
+#    • när strömmen är bruten → tryck för att återställa uttagen
+#  Klistra in som ett manuellt kort.
+# ─────────────────────────────────────────────────────────────
+type: vertical-stack
+cards:
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_boolean.brandskydd_vantar_pa_kvittens
+        state: "on"
+    card:
+      type: tile
+      entity: input_boolean.brandskydd_vantar_pa_kvittens
+      name: Röklarm! Tryck för att kvittera falsklarm
+      icon: mdi:fire-alert
+      color: red
+      tap_action:
+        action: perform-action
+        perform_action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.brandskydd_vantar_pa_kvittens
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_boolean.brandskydd_strom_bruten
+        state: "on"
+    card:
+      type: tile
+      entity: input_boolean.brandskydd_strom_bruten
+      name: Strömmen bruten. Tryck för att återställa
+      icon: mdi:power-plug-off
+      color: red
+      tap_action:
+        action: perform-action
+        perform_action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.brandskydd_strom_bruten
+        confirmation:
+          text: Är faran över? Uttagen får tillbaka läget de hade före larmet.

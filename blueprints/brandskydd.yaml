@@ -1,0 +1,263 @@
+blueprint:
+  name: Brandskydd – bryt strömmen vid rökalarm
+  author: Kenn1b
+  source_url: https://github.com/Kenn1b/ha-brandskydd/blob/main/blueprints/brandskydd.yaml
+  domain: automation
+  homeassistant:
+    min_version: 2024.10.0
+  description: >
+    När en röksensor larmar får du en notis med knappen **Falsklarm – kvittera**.
+    Kvitteras larmet inte inom den tid du väljer, och röksensorn fortfarande larmar,
+    sparas uttagens läge och strömmen bryts till de uttag du valt.
+
+
+    Medan strömmen är bruten slås uttagen av igen om något annat försöker slå på dem,
+    t.ex. elprisautomationer eller närvarostyrning.
+
+
+    Slå av hjälparen **Ström bruten** (t.ex. med en knapp på dashboarden) för att
+    återställa uttagen till exakt det läge de hade före larmet.
+
+
+    Kräver två `input_boolean`-hjälpare, se README.
+
+
+    ⚠️ Det här är ett komplement, aldrig en ersättning för riktiga brandvarnare.
+    Välj aldrig uttag som inte får tappa strömmen, som NAS, router, kyl/frys eller medicinsk utrustning.
+  input:
+    sensorer:
+      name: Röksensorer
+      description: En eller flera röksensorer (binary_sensor som blir "on" vid rök).
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: binary_sensor
+    uttag:
+      name: Uttag att bryta
+      description: >
+        Smarta uttag som ska stängas av vid brand, t.ex. tvättmaskin, torktumlare,
+        diskmaskin, airfryer, kaffebryggare och laddare.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: switch
+    telefon:
+      name: Telefon för notiser
+      description: Telefonen med Home Assistant-appen som ska få larmet.
+      selector:
+        device:
+          filter:
+            - integration: mobile_app
+    vantar:
+      name: Hjälpare – Väntar på kvittens
+      description: "input_boolean som är på medan nedräkningen pågår (t.ex. input_boolean.brandskydd_vantar_pa_kvittens)."
+      selector:
+        entity:
+          filter:
+            - domain: input_boolean
+    bruten:
+      name: Hjälpare – Ström bruten
+      description: "input_boolean som är på medan strömmen hålls bruten (t.ex. input_boolean.brandskydd_strom_bruten). Slå av den för att återställa."
+      selector:
+        entity:
+          filter:
+            - domain: input_boolean
+    fordrojning:
+      name: Tid att kvittera
+      description: Hur många minuter du har på dig att kvittera ett falsklarm innan strömmen bryts.
+      default: 1
+      selector:
+        number:
+          min: 0.5
+          max: 10
+          step: 0.5
+          unit_of_measurement: min
+    ignorera_test:
+      name: Ignorera månadstest
+      description: Ignorera larm den första söndagen i månaden mellan tiderna nedan, t.ex. om brandvarnarna testas automatiskt då.
+      default: false
+      selector:
+        boolean:
+    test_start:
+      name: Månadstest från
+      default: "14:59:00"
+      selector:
+        time:
+    test_slut:
+      name: Månadstest till
+      default: "15:10:00"
+      selector:
+        time:
+
+mode: parallel
+max: 20
+
+variables:
+  sensorer: !input sensorer
+  uttag: !input uttag
+  fordrojning: !input fordrojning
+  ignorera_test: !input ignorera_test
+  test_start: !input test_start
+  test_slut: !input test_slut
+
+triggers:
+  - trigger: state
+    entity_id: !input sensorer
+    to: "on"
+    id: larm
+  - trigger: state
+    entity_id: !input uttag
+    to: "on"
+    id: hall_bruten
+  - trigger: state
+    entity_id: !input bruten
+    from: "on"
+    to: "off"
+    id: aterstall
+  - trigger: homeassistant
+    event: start
+    id: omstart
+
+actions:
+  - choose:
+      # ── Rökalarm: nedräkning, sedan bryts strömmen ──
+      - conditions:
+          - condition: trigger
+            id: larm
+          - condition: state
+            entity_id: !input vantar
+            state: "off"
+          - condition: state
+            entity_id: !input bruten
+            state: "off"
+          - alias: Inte under månadstestet
+            condition: template
+            value_template: >
+              {% set k = now().strftime('%H:%M:%S') %}
+              {{ not (ignorera_test and now().isoweekday() == 7 and now().day <= 7
+                      and test_start <= k < test_slut) }}
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: !input vantar
+          - domain: mobile_app
+            type: notify
+            device_id: !input telefon
+            title: "🔥 RÖKLARM"
+            message: >
+              {{ trigger.to_state.name }} larmar. Strömmen bryts om
+              {{ fordrojning | float | round(1) | string | replace('.0', '') | replace('.', ',') }} min
+              om du inte kvitterar.
+            data:
+              tag: brandskydd
+              ttl: 0
+              priority: high
+              channel: alarm_stream
+              importance: high
+              push:
+                sound:
+                  name: default
+                  critical: 1
+                  volume: 1.0
+              actions:
+                - action: KVITTERA_BRAND
+                  title: Falsklarm – kvittera
+          - wait_for_trigger:
+              - trigger: event
+                event_type: mobile_app_notification_action
+                event_data:
+                  action: KVITTERA_BRAND
+              - trigger: state
+                entity_id: !input vantar
+                to: "off"
+            timeout: "{{ (fordrojning | float(1) * 60) | int }}"
+            continue_on_timeout: true
+          - if:
+              - alias: Ingen kvitterade
+                condition: template
+                value_template: "{{ wait.trigger is none }}"
+              - alias: Någon röksensor larmar fortfarande
+                condition: template
+                value_template: "{{ sensorer | select('is_state', 'on') | list | count > 0 }}"
+            then:
+              - action: scene.create
+                data:
+                  scene_id: brandskydd_fore_larm
+                  snapshot_entities: "{{ uttag }}"
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: !input bruten
+              - action: switch.turn_off
+                target:
+                  entity_id: "{{ uttag }}"
+              - domain: mobile_app
+                type: notify
+                device_id: !input telefon
+                title: "🔥 RÖKLARM – ström bruten"
+                message: >
+                  Strömmen är bruten till:
+                  {{ uttag | map('state_attr', 'friendly_name') | join(', ') }}.
+                data:
+                  tag: brandskydd
+                  ttl: 0
+                  priority: high
+                  channel: alarm_stream
+                  importance: high
+            else:
+              - domain: mobile_app
+                type: notify
+                device_id: !input telefon
+                title: "Röklarm över"
+                message: >
+                  {{ 'Larmet kvitterades' if wait.trigger else 'Röksensorn larmar inte längre' }},
+                  strömmen bryts inte.
+                data:
+                  tag: brandskydd
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input vantar
+
+      # ── Håll strömmen bruten: stäng av uttag som slås på igen ──
+      - conditions:
+          - condition: trigger
+            id: hall_bruten
+          - condition: state
+            entity_id: !input bruten
+            state: "on"
+        sequence:
+          - action: switch.turn_off
+            target:
+              entity_id: "{{ trigger.entity_id }}"
+
+      # ── Återställ: uttagen får tillbaka läget före larmet ──
+      - conditions:
+          - condition: trigger
+            id: aterstall
+        sequence:
+          - if:
+              - alias: Det sparade läget finns kvar
+                condition: template
+                value_template: "{{ states.scene.brandskydd_fore_larm is not none }}"
+            then:
+              - action: scene.turn_on
+                target:
+                  entity_id: scene.brandskydd_fore_larm
+            else:
+              - domain: mobile_app
+                type: notify
+                device_id: !input telefon
+                title: Brandskydd återställt
+                message: >
+                  Läget före larmet gick förlorat (Home Assistant har startats om).
+                  Slå på uttagen manuellt.
+
+      # ── Efter omstart: en avbruten nedräkning får inte låsa brandskyddet ──
+      - conditions:
+          - condition: trigger
+            id: omstart
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input vantar
