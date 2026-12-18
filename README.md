@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/Kenn1b/kenn1b/main/assets/logo.svg" width="72" align="right" alt="Kenn1b">
+
 # 🔥 Brandskydd för Home Assistant
 
 En blueprint som **bryter strömmen till valda uttag när en röksensor larmar**. Med alla tända ljus i december är det skönt att veta att torktumlaren, diskmaskinen och laddarna slås av om något händer.
